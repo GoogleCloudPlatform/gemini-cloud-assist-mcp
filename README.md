@@ -22,8 +22,9 @@ This repository connects AI coding agents to **Cloud Operator**, the operator ag
 The [`cloud-operator` plugin](plugins/cloud-operator/README.md) adds Cloud Operator to your agent. It installs:
 
 - the **`cloud-operator` skill**, which tells your agent when to hand Google Cloud work to Cloud Operator and how to send it the context it needs;
-- the **`setup` skill**, which finds or creates your operator agent, checks that it answers and remembers its project;
+- the **`setup` skill**, which finds your project's organization, checks or creates your operator agent there, and remembers the organization;
 - the **`share-context` skill**, which shares the Google Cloud context you and your team already have with the operator's memory, after you review it;
+- the **`admin-setup` skill**, which helps an organization administrator turn Cloud Operator on for the organization, change its settings and give users access;
 - the **`autocloud` MCP server** (`https://geminicloudassist.googleapis.com/mcp/autocloud`), signed in with your Google credentials (Application Default Credentials).
 
 ## Install
@@ -46,7 +47,7 @@ The `/mcp/autocloud` endpoint serves these Cloud Operator tools:
 | Tool | Description |
 | :--- | :--- |
 | **`ask_cloud_operator`** | Hands Google Cloud work to the Cloud Operator agent: incident and root-cause investigation, rollout review, cost optimization, Terraform review and generation, and how-to answers. Returns a `contextId` that continues the session on follow-up calls. |
-| **`search_operator_sessions`** | Lists your Cloud Operator sessions in a project. |
+| **`search_operator_sessions`** | Lists your Cloud Operator sessions in an organization. |
 | **`fetch_operator_session`** | Fetches a Cloud Operator session by its `contextId`, including its turns. |
 
 > **Note:** These tools should not be treated as stable APIs. Parameters might be renamed or modified as Gemini Cloud Assist evolves.

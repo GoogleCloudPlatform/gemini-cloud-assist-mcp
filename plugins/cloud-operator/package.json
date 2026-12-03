@@ -1,6 +1,6 @@
 {
   "name": "@google/cloud-operator",
-  "version": "0.0.6",
+  "version": "0.2.0",
   "description": "Routes Google Cloud requests about your projects (questions, architecture, Terraform and Kubernetes review, rollouts, incidents, cost) to the Cloud Operator Agent through the Autocloud MCP server, signed in with Application Default Credentials.",
   "keywords": [
     "google-cloud",
@@ -35,14 +35,15 @@
     ],
     "skills": [
       "./skills"
-    ]
+    ],
+    "image": "https://raw.githubusercontent.com/GoogleCloudPlatform/gemini-cloud-assist-mcp/main/plugins/cloud-operator/assets/logo.svg"
   },
   "files": [
     "src/",
     "skills/",
     "scripts/",
-    "mcp.json",
-    ".mcp.json",
+    "com.google.opencode-config/",
+    "com.google.pi-config/",
     "README.md"
   ],
   "devDependencies": {

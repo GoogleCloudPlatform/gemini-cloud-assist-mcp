@@ -6,3 +6,5 @@
 # bash rejects CRLF in adc-headers, and CMD needs the CRLF in adc-headers.cmd.
 scripts/adc-headers -text
 scripts/adc-headers.cmd -text
+com.google.codex-config/setup -text
+com.google.codex-config/setup.cmd -text

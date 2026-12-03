@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "autocloud": {
+      "type": "streamable-http",
+      "url": "https://geminicloudassist.googleapis.com/mcp/autocloud",
+      "headers": {
+        "X-Goog-Api-Client": "cloud-operator/0.2.0 agent-skills/1.0 (skill:cloud-operator; version:1.10.1; plugin:cloud-operator)"
+      },
+      "timeout": 1200000,
+      "headersHelper": "${PLUGIN_ROOT}/scripts/adc-headers",
+      "exposure": "direct"
+    }
+  }
+}

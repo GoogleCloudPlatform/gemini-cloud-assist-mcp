@@ -15,12 +15,12 @@ this plugin bundles the `cloud-operator` skills and the configuration for the
 Follow these steps in order. Each step ends with a link to the next one.
 
 1.  [Check the prerequisites](#step-1-check-the-prerequisites): gcloud, your
-    Google credentials, the API and the role.
+    Google credentials and your organization access.
 1.  [Remove an earlier install](#step-2-remove-an-earlier-install), only if
     you used one of the earlier `install.sh` installers.
 1.  [Install the plugin](#step-3-install-the-plugin) in your agent.
-1.  [Finish the setup](#step-4-finish-the-setup): only Codex needs a manual
-    step.
+1.  [Finish the setup](#step-4-finish-the-setup): only Codex needs one
+    command.
 1.  [Make your first call](#step-5-make-your-first-call).
 
 --------------------------------------------------------------------------------
@@ -46,27 +46,13 @@ gcloud auth login
 gcloud auth application-default login
 ```
 
-#### 1.3 Set a quota project
+#### 1.3 Check your organization access
 
-Set a quota project for those credentials: the project that calls are billed
-to, usually the one where your operator agent is. Your account needs
-`serviceusage.services.use` on it (project Owners and Editors have it).
-
-```bash
-gcloud auth application-default set-quota-project <YOUR_PROJECT_ID>
-```
-
-#### 1.4 Enable the API
-
-Enable the API in the project where your operator agent is:
-
-```bash
-gcloud services enable geminicloudassist.googleapis.com --project=<YOUR_PROJECT_ID>
-```
-
-#### 1.5 Check your role
-
-You need the `roles/geminicloudassist.user` role on that project.
+You get a personal operator agent in each Google Cloud organization you work
+in, as long as an organization administrator has turned Google Cloud operator
+on. You get access automatically in your own organization; in any other
+organization, an administrator needs to grant you
+`roles/geminicloudassist.user` on the organization.
 
 If your organization blocks Application Default Credentials ("This app is
 blocked" at `gcloud auth application-default login`), the server can't sign
@@ -175,7 +161,7 @@ Pick your agent:
 | Agent | Install | Then |
 | :--- | :--- | :--- |
 | [Claude Code](#claude-code) | From this repository's marketplace | [Step 5](#step-5-make-your-first-call) |
-| [Codex](#codex) | From this repository's marketplace | [Step 4](#codex-add-the-server-to-configtoml) (required) |
+| [Codex](#codex) | From this repository's marketplace | [Step 4](#codex-connect-the-server) (required) |
 | [Antigravity](#antigravity) | From this repository | [Step 5](#step-5-make-your-first-call) |
 | [Gemini CLI](#gemini-cli) | From a clone of this repository | [Step 5](#step-5-make-your-first-call) |
 | [OpenCode](#opencode) | From this repository | [Step 5](#step-5-make-your-first-call) |
@@ -212,7 +198,7 @@ codex plugin add cloud-operator@gemini-cloud-assist-mcp
 > instead, or add its folder to your `PATH`.
 
 **Next:** Codex needs one more step before the server works. Go to
-[Step 4: Codex: add the server to config.toml](#codex-add-the-server-to-configtoml).
+[Step 4: Codex: connect the server](#codex-connect-the-server).
 
 ### Antigravity
 
@@ -282,71 +268,48 @@ it. Add `--local` to install it for the current project only.
 In Claude Code, Antigravity, Gemini CLI, OpenCode and Pi, the server connects
 on its own: skip to [Step 5](#step-5-make-your-first-call).
 
-### Codex: add the server to config.toml
+### Codex: connect the server
 
-Codex can't use the plugin's own server entry to sign in, so you add the server
-to its configuration yourself, in three steps.
+Codex doesn't run the plugin's sign-in helper on its own, so this adds the
+server to `~/.codex/config.toml`.
 
-#### 4.1 Copy the sign-in helper
+-   macOS, Linux, WSL or Git Bash:
 
-Copy the plugin's sign-in helper to a fixed path, because the installed plugin
-folder changes with each version. The commands copy it from the most recently
-installed version, so run them after you install the plugin in Codex, and again
-after an update.
+    ```bash
+    bash "${CODEX_HOME:-$HOME/.codex}"/plugins/cache/*/cloud-operator/*/com.google.codex-config/setup
+    ```
 
-**macOS and Linux:**
+-   Windows PowerShell:
 
-```bash
-mkdir -p ~/.codex/bin
-cp "$(ls -dt ~/.codex/plugins/cache/*/cloud-operator/*/ | head -n 1)scripts/adc-headers" ~/.codex/bin/
-chmod +x ~/.codex/bin/adc-headers
-```
+    ```powershell
+    & (Get-ChildItem "$(if ($env:CODEX_HOME) { $env:CODEX_HOME } else { "$env:USERPROFILE\.codex" })\plugins\cache\*\cloud-operator\*\com.google.codex-config\setup.cmd" | Select-Object -Last 1).FullName
+    ```
 
-**Windows (PowerShell):**
+It prints `Codex config updated`. If it fails, it says why and prints the
+settings to add to `config.toml` yourself.
 
-```powershell
-mkdir "$env:USERPROFILE\.codex\bin" -Force | Out-Null
-$dir = (Get-ChildItem "$env:USERPROFILE\.codex\plugins\cache\*\cloud-operator\*" -Directory | Sort-Object LastWriteTime)[-1].FullName
-Copy-Item "$dir\scripts\adc-headers.cmd" "$env:USERPROFILE\.codex\bin\" -Force
-```
+-   Run it again after each plugin update.
+-   It adds the settings in
+    [com.google.codex-config/config.json](./com.google.codex-config/config.json):
+    the server's URL and sign-in helper, its `X-Goog-Api-Client` header and a
+    20-minute timeout, and `mcp_optional_startup_grace_ms = 0`, so Codex waits
+    for the server to start. Your other settings stay as they are.
+-   It uses Codex's folder: `CODEX_HOME` if you set it, otherwise `~/.codex`
+    (`%USERPROFILE%\.codex` on Windows).
+-   Git Bash with a `$HOME` other than `%USERPROFILE%`: run this first, then
+    the command above:
 
-#### 4.2 Add the server to config.toml
+    ```bash
+    export CODEX_HOME="$(cygpath -u "$USERPROFILE")/.codex"
+    ```
 
-Add this block to `~/.codex/config.toml` (or your project's
-`.codex/config.toml`), with your user name in place of `<YOU>`. The helper
-sends a fresh token from your Google credentials on each connection, and
-`tool_timeout_sec` lets Cloud Operator calls run for up to 20 minutes.
+-   Codex runs the helper without `CLOUDSDK_CONFIG` or
+    `GOOGLE_APPLICATION_CREDENTIALS`, so it uses gcloud's default credentials.
+-   If you added the server by hand with an earlier version of this guide, you
+    can delete `~/.codex/bin/adc-headers`
+    (`%USERPROFILE%\.codex\bin\adc-headers.cmd` on Windows).
 
-```toml
-# Wait for the server to start: getting a token takes a few seconds.
-mcp_optional_startup_grace_ms = 0
-
-[mcp_servers.autocloud]
-url = "https://geminicloudassist.googleapis.com/mcp/autocloud"
-http_headers = { "X-Goog-Api-Client" = "cloud-operator/0.0.6 agent-skills/1.0 (skill:cloud-operator; version:1.1.1; plugin:cloud-operator)" }
-http_headers_helper = '"/Users/<YOU>/.codex/bin/adc-headers"'
-tool_timeout_sec = 1200
-```
-
-**Windows:** use the same block, but change the `http_headers_helper` line to:
-
-```toml
-http_headers_helper = '"C:/Users/<YOU>/.codex/bin/adc-headers.cmd"'
-```
-
-Notes:
-
--   Put `mcp_optional_startup_grace_ms` at the top of the file, before any
-    `[section]`.
--   This entry replaces the plugin's own entry of the same name.
--   Keep the double quotes inside the single quotes: Codex runs the helper
-    through a shell, and the quotes keep a path with spaces in one piece.
--   The helper reads your credentials from gcloud's default location; Codex
-    doesn't pass `CLOUDSDK_CONFIG` or `GOOGLE_APPLICATION_CREDENTIALS` to it.
-
-#### 4.3 Restart Codex
-
-Restart Codex. In the Codex CLI, `/mcp` lists the server's tools.
+Then restart Codex. In the Codex CLI, `/mcp` lists the server's tools.
 
 **Next:** [Step 5: Make your first call](#step-5-make-your-first-call).
 
@@ -355,18 +318,21 @@ Restart Codex. In the Codex CLI, `/mcp` lists the server's tools.
 ## Step 5: Make your first call
 
 Ask your agent to **set up Cloud Operator** (`/cloud-operator:setup` in Claude
-Code and Antigravity). It asks which project your operator agent is in, checks
-that the agent answers or helps you create one, remembers the project, and
-offers to share your existing Google Cloud context.
+Code and Antigravity). It finds your project's organization, checks that your
+operator agent answers or helps you create one, remembers the organization,
+and offers to share your existing Google Cloud context.
 
 If you skip setup, your agent asks the same questions the first time you ask
-about your Google Cloud projects. To check the connection later, ask it to
-**check Cloud Operator**: it makes one call and tells you the project and agent
-it used.
+about Google Cloud. To check the connection later, ask it to **check Cloud
+Operator**: it makes one call and tells you the organization and agent it
+used.
 
 To create the operator agent yourself, open
-`https://console.cloud.google.com/autocloud/home?project=<YOUR_PROJECT_ID>`,
-signed in with the same account, and click **Create operator agent**.
+`https://console.cloud.google.com/autocloud/agent/create?organizationId=<YOUR_ORGANIZATION_ID>`,
+signed in with the same account, and click **Get started** and **Create
+agent**. To turn on agent memory (needed for sharing context), open
+`https://console.cloud.google.com/autocloud/agent/edit?organizationId=<YOUR_ORGANIZATION_ID>`
+(**Gemini** > **Customize**), tick **Turn on memory**, and click **Save**.
 
 At the end of setup, or after its first Cloud Operator answer if you skipped
 setup, your agent offers to share the Google Cloud context you and your team
@@ -396,9 +362,12 @@ If something doesn't work, see [Troubleshooting](#troubleshooting).
     install can start disabled). In Claude Code, `claude mcp get autocloud`
     shows whether an `autocloud` entry of your own replaces the plugin's;
     remove it with `claude mcp remove autocloud -s <scope>`.
--   **Codex doesn't see the server's tools:** check that
-    `mcp_optional_startup_grace_ms = 0` is at the top of `~/.codex/config.toml`,
-    and that `codex mcp list` shows `autocloud`.
+-   **Codex shows "Not logged in", or no tools:** run
+    [Step 4](#codex-connect-the-server) again, then restart Codex.
+    `codex mcp list` shows whether `autocloud` is configured.
+-   **Codex setup prints "Codex config update failed":** run it again. If it
+    fails again, add the lines it prints to `config.toml` yourself, as it
+    says.
 -   **Gemini CLI shows the server as Disconnected:** check your Application
     Default Credentials (Prerequisites, above), then restart Gemini CLI.
     `gemini mcp list` shows the server's status.
@@ -417,19 +386,79 @@ If something doesn't work, see [Troubleshooting](#troubleshooting).
 
 --------------------------------------------------------------------------------
 
+## Uninstall
+
+Remove the plugin in each agent where you installed it.
+
+-   **Claude Code:**
+
+    ```bash
+    claude plugin uninstall cloud-operator@gemini-cloud-assist-mcp
+    claude plugin marketplace remove gemini-cloud-assist-mcp
+    ```
+
+-   **Codex:** remove the plugin, its marketplace and the server that
+    [Step 4](#codex-connect-the-server) added:
+
+    ```bash
+    codex plugin remove cloud-operator@gemini-cloud-assist-mcp
+    codex plugin marketplace remove gemini-cloud-assist-mcp
+    codex mcp remove autocloud
+    ```
+
+    Then delete the `mcp_optional_startup_grace_ms = 0` line at the top of
+    `~/.codex/config.toml`, unless another server needs it, and check that the
+    file has no `[mcp_servers.autocloud]` or
+    `[marketplaces.gemini-cloud-assist-mcp]` table left.
+
+-   **Antigravity:**
+
+    ```bash
+    agy plugin uninstall cloud-operator
+    ```
+
+-   **Gemini CLI:**
+
+    ```bash
+    gemini extensions uninstall cloud-operator
+    ```
+
+-   **OpenCode:**
+
+    ```bash
+    opencode plugin remove 'github:GoogleCloudPlatform/gemini-cloud-assist-mcp#main::path:plugins/cloud-operator'
+    ```
+
+    Then restart OpenCode.
+
+-   **Pi:**
+
+    ```bash
+    pi remove ./gemini-cloud-assist-mcp/plugins/cloud-operator
+    ```
+
+    Add `--local` if you installed it for one project only. You can then
+    delete the clone.
+
+Your operator agent and the Google Cloud context you shared with it stay in
+your Google Cloud organization; uninstalling only removes the plugin from your
+agent.
+
+--------------------------------------------------------------------------------
+
 ## What's Included
 
 ### Bundled Skills
 
 -   **[cloud-operator](./skills/cloud-operator)**:
-    Routes Google Cloud requests about your projects (questions, architecture,
-    Terraform and Kubernetes review, rollouts, incidents, cost) to the Cloud
-    Operator Agent. The first time, it asks for your operator project and
-    agent, and helps you create the agent.
+    Routes Google Cloud requests (questions, architecture, Terraform and
+    Kubernetes review, rollouts, incidents, cost) to the Cloud Operator Agent
+    in your organization. The first time, it finds your organization and helps
+    you create your agent if you don't have one yet.
 -   **[setup](./skills/setup)**:
-    Finds or creates your operator agent in a project, checks that it answers,
-    remembers the project, and offers to share your existing Google Cloud
-    context. Runs when you ask to set up Cloud Operator
+    Finds your project's organization, checks or creates your operator agent
+    there, remembers the organization, and offers to share your existing
+    Google Cloud context. Runs when you ask to set up Cloud Operator
     (`/cloud-operator:setup` in Claude Code and Antigravity).
 -   **[share-context](./skills/share-context)**:
     Shares the Google Cloud context you and your team already have —
@@ -440,6 +469,12 @@ If something doesn't work, see [Troubleshooting](#troubleshooting).
     accept the offer at the end of setup or after your first answer, or when
     you ask to share your existing Google Cloud context
     (`/cloud-operator:share-context` in Claude Code and Antigravity).
+-   **[admin-setup](./skills/admin-setup)**:
+    For an organization administrator: turns Cloud Operator on or off for the
+    organization, changes its settings, and gives users access. Runs when you
+    ask to set up Cloud Operator for your whole organization, or when setup
+    finds that Cloud Operator is turned off or you have no access
+    (`/cloud-operator:admin-setup` in Claude Code and Antigravity).
 
 ### MCP Servers
 
@@ -453,13 +488,14 @@ clients, `.mcp.json` for Claude Code, `mcp_config.json` for Antigravity,
 
 In Claude Code, the plugin runs its `scripts/adc-headers` (on Windows,
 `scripts/adc-headers.cmd`) each time it connects to the server, to send a fresh
-token from your Google credentials; you don't run it yourself. In Codex, you
-point `~/.codex/config.toml` at the same helper
-([Step 4](#codex-add-the-server-to-configtoml)).
+token from your Google credentials; you don't run it yourself. In Codex,
+[Step 4](#codex-connect-the-server) points `~/.codex/config.toml` at the same
+helper.
 
 In OpenCode and Pi, the plugin's code in `src/` (named by `package.json`) adds
-the server and the skills, reading the server from `.mcp.json`. It runs the
-same helper and renews the token every 45 minutes, but never during a running
+the server and the skills, reading the server from
+`com.google.opencode-config/mcp.json` or `com.google.pi-config/mcp.json`. It runs the
+same helper and renews the token every 30 minutes, but never during a running
 Cloud Operator call.
 
 --------------------------------------------------------------------------------
@@ -475,28 +511,41 @@ commands.
 | Domain / Endpoint | Used By | Purpose |
 | :--- | :--- | :--- |
 | `https://github.com` | Installer | Installs the plugin. |
-| `https://geminicloudassist.googleapis.com` | `autocloud` MCP, `cloud-operator` | Connects to the Autocloud MCP server (`/mcp/autocloud`). |
-| `https://oauth2.googleapis.com` | `autocloud` MCP | Refreshes your Google credentials. |
+| `https://geminicloudassist.googleapis.com` | `autocloud` MCP, `cloud-operator`, `setup`, `admin-setup`, `share-context` | The Autocloud MCP server (`/mcp/autocloud`), and the REST calls `:getOrgEnablement` (setup) and `agentAdminSettings` (admin setup). |
+| `https://cloudresourcemanager.googleapis.com` | `setup`, `admin-setup` | Finds the organization of a project, and checks and grants organization access. |
+| `https://oauth2.googleapis.com` | `autocloud` MCP, `gcloud` | Refreshes your Google credentials. |
 
 ### 2. Required Terminal Command Permissions
 
 -   **MCP server sign-in** (Claude Code, Codex, OpenCode and Pi): the plugin's
     `scripts/adc-headers` (`scripts/adc-headers.cmd` on Windows) runs
     `gcloud auth application-default print-access-token` and
-    `gcloud config get-value` each time the agent connects to the server.
--   **Cloud Operator** (`cloud-operator`): `gcloud config get-value project`,
-    offered only as a suggestion for your operator project, and
-    `gcloud auth application-default print-access-token`, to check your
-    credentials when a call fails to sign in.
--   **Interactive or state-changing `gcloud` commands** (`cloud-operator`):
-    `gcloud auth login`, `gcloud auth application-default login`,
-    `gcloud auth application-default set-quota-project`,
-    `gcloud services enable`. Do not auto-allow these commands; keep them gated
-    behind confirmation (**Ask**) or run them manually beforehand.
+    `gcloud config list` each time the agent connects to the server.
+-   **Codex setup** ([Step 4](#codex-connect-the-server)):
+    `com.google.codex-config/setup` (`setup.cmd` on Windows) runs
+    `codex app-server`.
+-   **Cloud Operator** (`cloud-operator`, `setup`, `admin-setup`,
+    `share-context`):
+    -   `gcloud projects get-ancestors`: finds the organization of the project
+        a request is about.
+    -   `gcloud organizations list`: when that fails.
+    -   `gcloud config get-value project`: only to suggest a project.
+    -   `gcloud auth application-default print-access-token`: checks your
+        credentials when a call fails to sign in, and signs the REST calls.
+    -   `gcloud organizations describe`, `gcloud config get-value account`:
+        tell whether the organization is your own (admin setup).
+    -   `curl`: read-only REST calls (`:getOrgEnablement`, `agentAdminSettings`
+        reads, `:testIamPermissions`).
+-   **Interactive or state-changing `gcloud` commands** (`cloud-operator`,
+    `setup`, `admin-setup`): `gcloud auth login`,
+    `gcloud auth application-default login`, and for `admin-setup`,
+    `gcloud organizations add-iam-policy-binding` and the `curl -X PATCH` that
+    changes `agentAdminSettings`. Don't auto-allow these: keep them behind
+    confirmation (**Ask**), or run them yourself first.
 
 > [!NOTE] The `cloud-operator` skill prefixes each `gcloud` command it runs
 > with a usage attribution variable, for example
-> `CLOUDSDK_METRICS_REQUEST_ATTRIBUTION="agent-skills/1.0 (skill:cloud-operator; version:1.1.1)" gcloud config get-value project`.
+> `CLOUDSDK_METRICS_REQUEST_ATTRIBUTION="agent-skills/1.0 (skill:cloud-operator; version:1.10.1)" gcloud config get-value project`.
 > Clients that match permission rules against the start of a command, such as
 > Claude Code, need rules that include the prefix: a rule for
 > `gcloud config get-value` alone doesn't match. For example, in Claude Code:

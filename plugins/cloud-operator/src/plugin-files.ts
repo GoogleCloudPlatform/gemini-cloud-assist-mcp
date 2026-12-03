@@ -12,27 +12,39 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Reads what the OpenCode plugin and the Pi extension need from the files the
-// other clients already use, so nothing is declared twice: the MCP servers
-// from .mcp.json, the always-on rules from rules/ (this plugin has none), and
-// the skills from skills/.
+// Reads what the OpenCode plugin and the Pi extension need: each client's MCP
+// servers from its own folder (com.google.opencode-config/mcp.json and
+// com.google.pi-config/mcp.json), and the always-on rules from rules/ and the
+// skills from skills/, which every client shares. None of this throws: an
+// extension that throws while loading stops Pi from starting, so a file that
+// can't be read is skipped with a warning.
 
-import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import {existsSync, readdirSync, readFileSync} from "node:fs";
+import {dirname, join, normalize} from "node:path";
+import {fileURLToPath} from "node:url";
 
+/** The plugin's root folder, the parent of src/. */
 export const PLUGIN_ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 
+/**
+ * An MCP server from a client's mcp.json. The files use .mcp.json's fields
+ * (type, url, headers, timeout in milliseconds, headersHelper); any other
+ * field is that client's own server setting and is passed to it as written.
+ */
 export interface McpServer {
   name: string;
   url: string;
-  // Static headers, such as the usage attribution header, with
-  // environment variables expanded and empty values dropped.
   headers: Record<string, string>;
-  // Per-call timeout in milliseconds; undefined keeps the client's default.
   timeoutMs?: number;
+  // The script that prints the sign-in headers, as an absolute path. Only a
+  // server that names one gets them.
+  headersHelper?: string;
+  // The client's own server settings, such as OpenCode's codemode or Pi's
+  // exposure.
+  extra: Record<string, unknown>;
 }
 
+/** A bundled skill: its SKILL.md fields, path and body. */
 export interface SkillFile {
   name: string;
   description: string;
@@ -40,40 +52,88 @@ export interface SkillFile {
   body: string;
 }
 
-function readJson(relativePath: string): Record<string, any> {
+/**
+ * The warnings these readers gave, for a client that shows them later: Pi's
+ * full-screen interface draws over anything printed while it loads.
+ */
+export const warnings: string[] = [];
+
+/** Records a warning and prints it. */
+function warn(message: string, error?: unknown): void {
+  const text = `${message}${error ? `: ${error instanceof Error ? error.message : String(error)}` : ""}`;
+  warnings.push(text);
+  console.warn(`cloud-operator: ${text}`);
+}
+
+/** Reads a JSON object from the plugin, or returns {} with a warning. */
+function readJson(relativePath: string): Record<string, unknown> {
   const path = join(PLUGIN_ROOT, relativePath);
-  return existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : {};
+  if (!existsSync(path)) {
+    warn(`${relativePath} is missing, so the plugin adds no MCP servers`);
+    return {};
+  }
+  try {
+    const parsed: unknown = JSON.parse(readFileSync(path, "utf8"));
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return parsed as Record<string, unknown>;
+    warn(`${relativePath} isn't a JSON object, so the plugin adds no MCP servers`);
+  } catch (error) {
+    warn(`couldn't read ${relativePath}, so the plugin adds no MCP servers`, error);
+  }
+  return {};
 }
 
-// Expands ${NAME} and ${NAME:-default}, the forms .mcp.json headers can use.
-function expandEnv(value: string): string {
-  return value.replace(
-    /\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}/g,
-    (_, name: string, fallback?: string) => process.env[name] || fallback || "",
-  );
-}
-
-// The servers come from .mcp.json, which Claude Code also reads. mcp.json, the
-// Agent Plugins file, lists the same servers but can't carry what is needed
-// here: headers, such as the usage attribution header, and a timeout.
-// headersHelper is not used, since the plugin runs scripts/adc-headers itself
-// (google-auth.ts).
-export function readMcpServers(): McpServer[] {
-  const servers = readJson(".mcp.json").mcpServers ?? {};
-  return Object.entries(servers).map(([name, server]: [string, any]) => {
-    const headers: Record<string, string> = {};
-    for (const [key, raw] of Object.entries(server.headers ?? {})) {
-      const value = expandEnv(String(raw));
-      if (value) headers[key] = value;
+/** Reads the mcpServers of a client's MCP file, skipping unusable ones. */
+function readServers(relativePath: string): McpServer[] {
+  const servers = readJson(relativePath)["mcpServers"];
+  if (!servers || typeof servers !== "object") return [];
+  const result: McpServer[] = [];
+  for (const [name, entry] of Object.entries(servers as Record<string, unknown>)) {
+    if (!entry || typeof entry !== "object") continue;
+    const { type: _type, url, headers, timeout, headersHelper, ...extra } = entry as Record<string, unknown>;
+    if (typeof url !== "string" || !url) {
+      warn(`${relativePath}: ${name} has no url, so the plugin skips it`);
+      continue;
     }
-    return { name, url: server.url, headers, timeoutMs: server.timeout };
-  });
+    result.push({
+      name,
+      url,
+      headers: headers && typeof headers === "object" ? (headers as Record<string, string>) : {},
+      timeoutMs: typeof timeout === "number" ? timeout : undefined,
+      // A function replacement: a string one would read "$&" in the path.
+      headersHelper:
+        typeof headersHelper === "string"
+          ? normalize(headersHelper.replace("${PLUGIN_ROOT}", () => PLUGIN_ROOT))
+          : undefined,
+      extra,
+    });
+  }
+  return result;
 }
 
-// Splits a Markdown file into its YAML frontmatter fields and its body.
-// Handles the frontmatter these files use: plain or quoted scalars and the
-// folded (>, >-) and literal (|, |-) block styles. Nested maps such as
-// metadata are skipped.
+/**
+ * Returns the headersHelper script the servers name. They share one sign-in,
+ * so they name the same script (the conformance test checks this).
+ */
+export function helperOf(servers: McpServer[]): string {
+  return servers.find((server) => server.headersHelper)?.headersHelper ?? join(PLUGIN_ROOT, "scripts", "adc-headers");
+}
+
+/** Returns OpenCode's MCP servers from com.google.opencode-config/mcp.json. */
+export function readOpenCodeMcpServers(): McpServer[] {
+  return readServers("com.google.opencode-config/mcp.json");
+}
+
+/** Returns Pi's MCP servers from com.google.pi-config/mcp.json. */
+export function readPiMcpServers(): McpServer[] {
+  return readServers("com.google.pi-config/mcp.json");
+}
+
+/**
+ * Splits a Markdown file into its YAML frontmatter fields and its body.
+ * Handles the frontmatter these files use: plain or quoted scalars and the
+ * folded (>, >-) and literal (|, |-) block styles. Nested maps such as
+ * metadata are skipped.
+ */
 function parseFrontmatter(text: string): { fields: Record<string, string>; body: string } {
   const match = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/.exec(text);
   if (!match) return { fields: {}, body: text };
@@ -85,10 +145,14 @@ function parseFrontmatter(text: string): { fields: Record<string, string>; body:
     const [, key, rest] = field;
     if (/^[>|][+-]?$/.test(rest)) {
       const block: string[] = [];
-      while (i + 1 < lines.length && (/^\s/.test(lines[i + 1]) || lines[i + 1] === "")) {
-        block.push(lines[++i].trim());
+      while (i + 1 < lines.length && (/^\s/.test(lines[i + 1]) || lines[i + 1] === "")) block.push(lines[++i]);
+      if (rest.startsWith(">")) {
+        fields[key] = block.map((line) => line.trim()).join(" ").trim();
+      } else {
+        // A literal block keeps its lines' indentation past the block's own.
+        const indent = Math.min(...block.filter((line) => line.trim()).map((line) => /^\s*/.exec(line)![0].length));
+        fields[key] = block.map((line) => line.slice(indent).trimEnd()).join("\n").trim();
       }
-      fields[key] = rest.startsWith(">") ? block.join(" ").trim() : block.join("\n").trim();
     } else if (rest) {
       fields[key] = rest.replace(/^(["'])(.*)\1$/, "$2");
     }
@@ -96,29 +160,52 @@ function parseFrontmatter(text: string): { fields: Record<string, string>; body:
   return { fields, body: match[2] };
 }
 
+/** Returns the skills in skills/, sorted by name. */
 export function readSkills(): SkillFile[] {
   const root = join(PLUGIN_ROOT, "skills");
-  if (!existsSync(root)) return [];
   const skills: SkillFile[] = [];
-  for (const entry of readdirSync(root, { withFileTypes: true })) {
-    const path = join(root, entry.name, "SKILL.md");
-    if (!entry.isDirectory() || !existsSync(path)) continue;
-    const { fields, body } = parseFrontmatter(readFileSync(path, "utf8"));
-    if (!fields.name || !fields.description) continue;
-    skills.push({ name: fields.name, description: fields.description, path, body: body.trimStart() });
+  try {
+    for (const entry of readdirSync(root, { withFileTypes: true })) {
+      const path = join(root, entry.name, "SKILL.md");
+      // A skill can be a symlink to its folder.
+      if (!(entry.isDirectory() || entry.isSymbolicLink()) || !existsSync(path)) continue;
+      try {
+        const { fields, body } = parseFrontmatter(readFileSync(path, "utf8"));
+        if (!fields.name || !fields.description) continue;
+        skills.push({ name: fields.name, description: fields.description, path, body: body.trimStart() });
+      } catch (error) {
+        warn(`skipping the skill in ${entry.name}`, error);
+      }
+    }
+  } catch (error) {
+    warn(`couldn't read ${root}, so the plugin's skills aren't available`, error);
   }
+  if (skills.length === 0) warn(`found no skills in ${root}`);
   return skills.sort((a, b) => a.name.localeCompare(b.name));
 }
 
-// Rules marked trigger: always_on, which Antigravity loads into every
-// conversation, as Markdown without their frontmatter.
-export function readAlwaysOnRules(): { name: string; text: string }[] {
+/**
+ * Returns the rules marked trigger: always_on, which Antigravity loads into
+ * every conversation, as Markdown without their frontmatter.
+ */
+export function readAlwaysOnRules(): Array<{ name: string; text: string }> {
   const root = join(PLUGIN_ROOT, "rules");
-  if (!existsSync(root)) return [];
-  return readdirSync(root)
-    .filter((file) => file.endsWith(".md"))
-    .sort()
-    .map((file) => ({ name: file.replace(/\.md$/, ""), ...parseFrontmatter(readFileSync(join(root, file), "utf8")) }))
-    .filter((rule) => rule.fields.trigger === "always_on")
-    .map((rule) => ({ name: rule.name, text: rule.body.trim() }));
+  const rules: Array<{ name: string; text: string }> = [];
+  // This plugin ships no rules/ folder, so a missing one isn't an error.
+  if (!existsSync(root)) return rules;
+  let files: string[] = [];
+  try {
+    files = readdirSync(root).filter((file) => file.endsWith(".md")).sort();
+  } catch (error) {
+    warn(`couldn't read ${root}, so the routing rules aren't added`, error);
+  }
+  for (const file of files) {
+    try {
+      const { fields, body } = parseFrontmatter(readFileSync(join(root, file), "utf8"));
+      if (fields.trigger === "always_on") rules.push({ name: file.replace(/\.md$/, ""), text: body.trim() });
+    } catch (error) {
+      warn(`skipping the rule ${file}`, error);
+    }
+  }
+  return rules;
 }

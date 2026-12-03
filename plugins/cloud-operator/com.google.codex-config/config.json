@@ -1,0 +1,19 @@
+[
+  {
+    "keyPath": "mcp_optional_startup_grace_ms",
+    "mergeStrategy": "upsert",
+    "value": 0
+  },
+  {
+    "keyPath": "mcp_servers.autocloud",
+    "mergeStrategy": "upsert",
+    "value": {
+      "url": "https://geminicloudassist.googleapis.com/mcp/autocloud",
+      "http_headers": {
+        "X-Goog-Api-Client": "cloud-operator/0.2.0 agent-skills/1.0 (skill:cloud-operator; version:1.10.1; plugin:cloud-operator)"
+      },
+      "http_headers_helper": "\"${PLUGIN_ROOT}/scripts/adc-headers\"",
+      "tool_timeout_sec": 1200
+    }
+  }
+]
